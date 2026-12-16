@@ -1,0 +1,25 @@
+{
+  "name": "Christmas Tree v17.6",
+  "short_name": "圣诞树",
+  "description": "可在 iPad 上触摸互动的 3D 粒子圣诞树：拖动旋转、双指缩放、轻点绽放、许愿流星、合成音乐",
+  "lang": "zh-CN",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#04060f",
+  "theme_color": "#04060f",
+  "icons": [
+    {
+      "src": "icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
