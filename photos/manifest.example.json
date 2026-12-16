@@ -1,0 +1,6 @@
+{
+  "photos": [
+    { "src": "photos/01.jpg", "caption": "在这里写照片说明" },
+    { "src": "photos/02.jpg", "caption": "最多 12 张" }
+  ]
+}
