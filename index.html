@@ -20,14 +20,15 @@
   * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
   html, body {
-    width: 100%; height: 100%; overflow: hidden; position: fixed; inset: 0;
-    background: #04060f; overscroll-behavior: none;
+    width: 100%; height: 100%; overflow: hidden; position: fixed;
+    top: 0; right: 0; bottom: 0; left: 0;
+    background: #04060f; overscroll-behavior: none; touch-action: none;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
     font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   }
-  #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #stage { position: absolute; inset: 0; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 
-  #ui { position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
+  #ui { position: absolute; inset: 0; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
 
   .badge {
     position: absolute; left: calc(env(safe-area-inset-left, 0px) + 16px); top: calc(env(safe-area-inset-top, 0px) + 14px);
@@ -117,7 +118,7 @@
 
   /* 照片预览弹层 */
   .pm {
-    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    position: fixed; inset: 0; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
     padding: 24px; background: rgba(3, 8, 20, .72);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
     opacity: 0; pointer-events: none; transition: opacity .3s ease;
@@ -1493,17 +1494,21 @@
   }
 
   /* ============================== 触控 / 鼠标交互 ============================== */
-  function onPointerDown(e) {
-    if (e.target !== canvas) return;
-    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  // 触摸设备（iPad / iPhone / 安卓）统一走 Touch Events，鼠标与触控笔走 Pointer Events。
+  // 原因：iOS Safari 对触摸 Pointer Events 的 setPointerCapture 支持不稳定，且双指会被
+  // 识别成页面缩放手势而触发 pointercancel，导致手势“跟不动”；用 touchstart / touchmove
+  // 里 preventDefault 才能真正接管触摸。两套事件共用同一份手势状态，互不重复触发。
+  const useTouchEvents = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0 && 'TouchEvent' in window);
+
+  function downPoint(id, x, y) {
+    pointers.set(id, { x, y });
     ensureAudio();
     hideHint();
 
     if (pointers.size === 1) {
       dragging = true;
       dragRot = true;
-      lastX = e.clientX; lastY = e.clientY;
+      lastX = x; lastY = y;
       lastMoveT = performance.now();
       moved = 0;
       downTime = performance.now();
@@ -1517,12 +1522,12 @@
     }
   }
 
-  function onPointerMove(e) {
-    if (!pointers.has(e.pointerId)) return;
-    const p = pointers.get(e.pointerId);
-    p.x = e.clientX; p.y = e.clientY;
+  function movePoint(id, x, y) {
+    if (!pointers.has(id)) return;
+    const p = pointers.get(id);
+    p.x = x; p.y = y;
 
-    if (pointers.size === 2) {
+    if (pointers.size >= 2) {
       const a = [...pointers.values()];
       const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1;
       zoomTarget = clamp(zoomAtPinch * (d / pinchDist), 0.70, 1.40);
@@ -1532,9 +1537,9 @@
     if (pointers.size === 1 && dragRot) {
       const now = performance.now();
       const dtm = Math.max(0.008, (now - lastMoveT) / 1000);
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX; lastY = e.clientY; lastMoveT = now;
+      const dx = x - lastX;
+      const dy = y - lastY;
+      lastX = x; lastY = y; lastMoveT = now;
       moved += Math.abs(dx) + Math.abs(dy);
       rotY += dx * 0.0088;
       const inst = clamp((dx * 0.0088) / dtm, -7, 7);
@@ -1545,11 +1550,11 @@
     }
   }
 
-  function onPointerUp(e) {
-    if (!pointers.has(e.pointerId)) return;
+  function upPoint(id) {
+    if (!pointers.has(id)) return;
     const wasSingle = pointers.size === 1;
-    const p = pointers.get(e.pointerId);
-    pointers.delete(e.pointerId);
+    const p = pointers.get(id);
+    pointers.delete(id);
 
     if (wasSingle) {
       const dur = performance.now() - downTime;
@@ -1568,6 +1573,65 @@
     } else if (pointers.size === 0) {
       dragging = false; dragRot = false;
     }
+  }
+
+  let touchActive = false;
+  function resetPointers() {
+    pointers.clear();
+    dragging = false; dragRot = false; touchActive = false;
+  }
+
+  // —— 鼠标 / 触控笔（Pointer Events）——
+  function onPointerDown(e) {
+    if (e.pointerType === 'touch' && useTouchEvents) return; // 触摸交给 Touch Events
+    if (e.target !== canvas) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.pointerType !== 'touch') {
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    if (e.cancelable) e.preventDefault();
+    downPoint('p' + e.pointerId, e.clientX, e.clientY);
+  }
+  function onPointerMove(e) {
+    const id = 'p' + e.pointerId;
+    if (!pointers.has(id)) return;
+    movePoint(id, e.clientX, e.clientY);
+  }
+  function onPointerUp(e) {
+    const id = 'p' + e.pointerId;
+    if (!pointers.has(id)) return;
+    upPoint(id);
+  }
+
+  // —— 触摸（Touch Events，iPad / iPhone / 安卓）——
+  function onTouchStart(e) {
+    if (e.target !== canvas) return;
+    if (e.cancelable) e.preventDefault(); // 阻止 Safari 滚动 / 橡皮筋 / 双击缩放
+    touchActive = true;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.touchType === 'stylus') continue; // 触控笔交给 Pointer Events
+      downPoint('t' + t.identifier, t.clientX, t.clientY);
+    }
+  }
+  function onTouchMove(e) {
+    if (!touchActive) return;
+    if (e.cancelable) e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.touchType === 'stylus') continue;
+      movePoint('t' + t.identifier, t.clientX, t.clientY);
+    }
+  }
+  function onTouchEnd(e) {
+    if (!touchActive) return;
+    if (e.cancelable) e.preventDefault();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.touchType === 'stylus') continue;
+      upPoint('t' + t.identifier);
+    }
+    if (!pointers.size) touchActive = false;
   }
 
   function handleTap(x, y) {
@@ -1799,9 +1863,17 @@
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
+  // 触摸事件必须 passive:false，才能在 iPad 上 preventDefault 接管手势
+  canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+  window.addEventListener('touchmove', onTouchMove, { passive: false });
+  window.addEventListener('touchend', onTouchEnd, { passive: false });
+  window.addEventListener('touchcancel', onTouchEnd, { passive: false });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('gesturestart', e => e.preventDefault());
+  window.addEventListener('gesturechange', e => e.preventDefault());
+  window.addEventListener('gestureend', e => e.preventDefault());
   document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
-  document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  window.addEventListener('blur', resetPointers);
 
   let resizeT = null;
   window.addEventListener('resize', () => {
@@ -1809,7 +1881,7 @@
     resizeT = setTimeout(resize, 120);
   });
   window.addEventListener('orientationchange', () => setTimeout(resize, 260));
-  document.addEventListener('visibilitychange', () => { lastT = 0; });
+  document.addEventListener('visibilitychange', () => { lastT = 0; if (document.hidden) resetPointers(); });
 
   buildTree();
   resize();
