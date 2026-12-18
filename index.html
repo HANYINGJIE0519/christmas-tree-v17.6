@@ -18,6 +18,7 @@
 <style>
   :root { color-scheme: dark; }
   * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
   html, body {
     width: 100%; height: 100%; overflow: hidden; position: fixed; inset: 0;
     background: #04060f; overscroll-behavior: none;
@@ -92,6 +93,11 @@
     box-shadow: 0 0 18px rgba(255, 190, 80, .28), inset 0 0 10px rgba(255, 200, 100, .12);
   }
   .btn.on svg { animation: bob 1.6s ease-in-out infinite; }
+  .btn.pending {
+    color: #ffe2a3; border-color: rgba(255, 205, 110, .45);
+    background: rgba(255, 196, 84, .08);
+    box-shadow: inset 0 0 0 1px rgba(255, 196, 84, .12);
+  }
   @keyframes bob { 50% { transform: translateY(-1.5px); } }
   @media (max-width: 430px) {
     .btn { padding: 0 11px; gap: 4px; }
@@ -139,6 +145,16 @@
   }
   .pm-btn:active { transform: scale(.96); }
   .pm-btn.danger { color: #ffd7da; border-color: rgba(255, 120, 130, .45); background: rgba(255, 80, 96, .14); }
+  .pm-note {
+    max-width: 340px; font-size: 12px; line-height: 1.65; letter-spacing: .03em;
+    color: rgba(214, 228, 250, .66); text-align: center;
+  }
+  .fm-card { padding: 22px 22px 20px; gap: 12px; max-width: min(88vw, 480px); }
+  .fm-title { font-size: 17px; font-weight: 600; letter-spacing: .08em; color: #ffe9c4; text-align: center; }
+  .fm-desc {
+    font-size: 13px; line-height: 1.75; letter-spacing: .02em; color: rgba(232, 240, 255, .84);
+    text-align: center; white-space: pre-line; word-break: break-all; max-width: 100%;
+  }
 </style>
 </head>
 <body>
@@ -169,6 +185,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.6" cy="10.2" r="1.6"/><path d="M21 15.5l-4.8-4.8-7.7 7.7"/></svg>
       <span class="t">照片</span>
     </button>
+    <button class="btn" id="btnFolder" aria-pressed="false" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 015.5 5h3.2l2 2.2h7.8A2.5 2.5 0 0121 9.7v7.8a2.5 2.5 0 01-2.5 2.5h-13A2.5 2.5 0 013 17.5z"/></svg>
+      <span class="t">文件夹</span>
+    </button>
     <button class="btn" id="btnFull" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
       <span class="t">全屏</span>
@@ -180,10 +200,23 @@
     <div class="pm-card">
       <img id="pmImg" alt="圣诞照片">
       <p class="pm-cap" id="pmCap">圣诞回忆</p>
+      <p class="pm-note" id="pmNote" hidden>照片直接保存在本地文件夹里，没有上传；如需移除，删除该文件夹里对应的图片文件即可</p>
       <div class="pm-actions">
         <button class="pm-btn danger" id="pmDel">移除这张</button>
         <button class="pm-btn" id="pmClose">关闭</button>
       </div>
+    </div>
+  </div>
+  <div class="pm" id="folderSheet" aria-hidden="true">
+    <div class="pm-card fm-card">
+      <p class="fm-title">本地照片文件夹</p>
+      <p class="fm-desc" id="fmDesc"></p>
+      <div class="pm-actions">
+        <button class="pm-btn" id="fmRefresh">重新读取</button>
+        <button class="pm-btn" id="fmChange">更换文件夹</button>
+        <button class="pm-btn" id="fmClose">关闭</button>
+      </div>
+      <p class="pm-note">照片直接保存在你选择的电脑文件夹里，不会上传到网络；新增照片时会自动缩小并存进同一个文件夹</p>
     </div>
   </div>
 </div>
@@ -293,7 +326,7 @@
   const meteors = [];      // 许愿流星
 
   /* 照片彩球 */
-  const MAX_PHOTOS = 12;
+  const MAX_PHOTOS = 200;
   const PHOTO_SLOTS = [
     { t: 0.13, a: 0.40, r: 20.5 }, { t: 0.23, a: 2.35, r: 19.4 },
     { t: 0.32, a: 4.25, r: 18.6 }, { t: 0.41, a: 0.95, r: 17.8 },
@@ -302,7 +335,11 @@
     { t: 0.86, a: 5.65, r: 13.8 }, { t: 0.20, a: 5.40, r: 18.6 },
     { t: 0.46, a: 4.45, r: 16.8 }, { t: 0.64, a: 0.28, r: 15.8 }
   ];
-  const photos = [];         // { img, src, caption, removable, key }
+  const PHOTO_SPR = 176;                        // 照片彩球预渲染贴图边长
+  const PHOTO_SPR_R = PHOTO_SPR * 0.44;         // 贴图内圆形照片的半径
+  const PHOTO_SPR_DS = PHOTO_SPR / PHOTO_SPR_R; // 整体绘制尺寸 / 照片半径
+  let activeSlots = PHOTO_SLOTS;                // 当前使用的挂载位置（≤12 张用精选位置，更多自动螺旋排布）
+  const photos = [];         // { sprite, src, file, caption, removable, key, source }
   const photoOrnaments = []; // 挂到树上的照片彩球
   const photoHits = [];      // 每帧记录屏幕位置，用于点击放大
 
@@ -403,16 +440,24 @@
   }
 
   /* ============================== 照片彩球逻辑 ============================== */
-  const PHOTO_DB = 'xmas-tree-photos', PHOTO_STORE = 'photos';
+  const PHOTO_DB = 'xmas-tree-photos', PHOTO_STORE = 'photos', PHOTO_KV = 'kv', PHOTO_DB_VER = 2;
+  const PHOTO_EXT = /\.(jpe?g|png|webp|gif|bmp|avif)$/i;
   let photoDB = null;
+  let photoDir = null;        // 已选择的本地照片文件夹句柄
+  let folderWritable = false; // 是否可往该文件夹写入新照片
+  let folderTotal = 0;        // 文件夹里图片总数（最近一次扫描）
+  let folderError = null;     // 扫描失败原因（文件夹被移动 / 删除 / 权限被收回）
+  let repoPhotoDefs = null;   // 仓库内置照片列表（photos/manifest.json，可选）
+  let photoBuildSeq = 0;      // 防止并发重建互相覆盖
 
   function openPhotoDB() {
     return new Promise((resolve, reject) => {
       if (!('indexedDB' in window)) return reject(new Error('no indexedDB'));
-      const rq = indexedDB.open(PHOTO_DB, 1);
+      const rq = indexedDB.open(PHOTO_DB, PHOTO_DB_VER);
       rq.onupgradeneeded = () => {
         const db = rq.result;
         if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE, { keyPath: 'id', autoIncrement: true });
+        if (!db.objectStoreNames.contains(PHOTO_KV)) db.createObjectStore(PHOTO_KV);
       };
       rq.onsuccess = () => resolve(rq.result);
       rq.onerror = () => reject(rq.error || new Error('idb error'));
@@ -448,6 +493,111 @@
       rq.onsuccess = () => resolve();
       rq.onerror = () => reject(rq.error);
     });
+  }
+  async function idbKVSet(key, val) {
+    const db = await getPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_KV, 'readwrite');
+      tx.objectStore(PHOTO_KV).put(val, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('kv error'));
+    });
+  }
+  async function idbKVGet(key) {
+    const db = await getPhotoDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_KV, 'readonly');
+      const rq = tx.objectStore(PHOTO_KV).get(key);
+      rq.onsuccess = () => resolve(rq.result);
+      rq.onerror = () => reject(rq.error);
+    });
+  }
+
+  /* ---- 本地文件夹照片（File System Access API，电脑 Chrome / Edge） ---- */
+  async function ensureFolderPermission(handle, request) {
+    if (!handle) return { granted: false, writable: false };
+    let supported = false;
+    for (const mode of ['readwrite', 'read']) {
+      try {
+        if (typeof handle.queryPermission !== 'function') break;
+        supported = true;
+        let st = await handle.queryPermission({ mode });
+        if (st !== 'granted' && request && typeof handle.requestPermission === 'function') {
+          st = await handle.requestPermission({ mode });
+        }
+        if (st === 'granted') return { granted: true, writable: mode === 'readwrite' };
+      } catch (e) { /* 尝试下一种权限 */ }
+    }
+    // 极少数不提供权限查询的旧实现：能拿到就当作已授权
+    if (!supported && typeof handle.entries === 'function') return { granted: true, writable: true };
+    return { granted: false, writable: false };
+  }
+
+  // 读取文件夹里的图片文件：按修改时间从新到旧排序，最多取前 MAX_PHOTOS 张
+  async function readFolderPhotoDefs() {
+    const out = [];
+    folderTotal = 0;
+    folderError = null;
+    if (!photoDir) return out;
+    const list = [];
+    try {
+      for await (const pair of photoDir.entries()) {
+        const name = pair && pair[0];
+        const entry = pair && pair[1];
+        if (!entry || entry.kind !== 'file' || !name || !PHOTO_EXT.test(name)) continue;
+        let file = null;
+        try { file = await entry.getFile(); } catch (e) { continue; }
+        if (!file) continue;
+        list.push({ name, file, modified: file.lastModified || 0 });
+      }
+    } catch (e) {
+      folderError = (e && e.name) || 'Error';
+      return out;
+    }
+    folderTotal = list.length;
+    list.sort((a, b) => (b.modified - a.modified) || a.name.localeCompare(b.name, 'zh', { numeric: true }));
+    for (let i = 0; i < list.length && out.length < MAX_PHOTOS; i++) out.push(list[i]);
+    return out;
+  }
+
+  // 把新照片写进本地文件夹（自动避开重名，返回文件名；失败返回 null）
+  async function savePhotoToFolder(dir, dataUrl) {
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      const d = new Date(), p2 = n => String(n).padStart(2, '0');
+      const base = 'tree-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds());
+      let name = base + '.jpg';
+      for (let i = 1; i <= 50; i++) {
+        let exists = false;
+        try { await dir.getFileHandle(name); exists = true; } catch (e) { if (!e || e.name !== 'NotFoundError') throw e; }
+        if (!exists) break;
+        name = base + '-' + i + '.jpg';
+      }
+      const fh = await dir.getFileHandle(name, { create: true });
+      const writable = await fh.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return name;
+    } catch (e) { return null; }
+  }
+
+  async function fetchRepoPhotos() {
+    if (repoPhotoDefs) return repoPhotoDefs;
+    const defs = [];
+    try {
+      const res = await fetch('photos/manifest.json', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : (data && data.photos) || [];
+        for (const it of list) {
+          const src = typeof it === 'string' ? it : (it && it.src);
+          const cap = typeof it === 'string' ? '' : (it && it.caption) || '';
+          if (src) defs.push({ src, caption: cap });
+        }
+      }
+    } catch (e) { /* 本地 file:// 直接打开时可能无法 fetch，忽略 */ }
+    repoPhotoDefs = defs;
+    return defs;
   }
 
   function loadImage(src) {
@@ -488,11 +638,87 @@
     });
   }
 
+  // 把照片预渲染成圆形玻璃球贴图：逐帧只做 drawImage，挂上百张也不卡
+  function makePhotoSprite(im) {
+    const S = PHOTO_SPR, c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d');
+    const cx = S / 2, cy = S / 2, R = PHOTO_SPR_R;
+    const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+    if (!iw || !ih) throw new Error('empty image');
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, R, 0, TAU);
+    g.clip();
+    g.fillStyle = '#0c1c36';
+    g.fillRect(0, 0, S, S);
+    const sc = Math.max((R * 2) / iw, (R * 2) / ih);
+    const dw = iw * sc, dh = ih * sc;
+    g.drawImage(im, cx - dw / 2, cy - dh / 2, dw, dh);
+    // 玻璃球暗角与反光
+    const vg = g.createRadialGradient(cx - R * 0.26, cy - R * 0.30, R * 0.08, cx, cy, R);
+    vg.addColorStop(0, 'rgba(255,255,255,0.24)');
+    vg.addColorStop(0.34, 'rgba(255,255,255,0)');
+    vg.addColorStop(0.76, 'rgba(3,8,20,0)');
+    vg.addColorStop(1, 'rgba(3,8,20,0.62)');
+    g.fillStyle = vg;
+    g.fillRect(0, 0, S, S);
+    g.fillStyle = 'rgba(255,255,255,0.5)';
+    g.beginPath();
+    g.ellipse(cx - R * 0.34, cy - R * 0.43, R * 0.24, R * 0.11, -0.6, 0, TAU);
+    g.fill();
+    g.restore();
+    // 金色描边
+    g.lineWidth = Math.max(2.4, R * 0.085);
+    g.strokeStyle = 'rgba(255,214,130,0.92)';
+    g.beginPath();
+    g.arc(cx, cy, R - g.lineWidth * 0.3, 0, TAU);
+    g.stroke();
+    return c;
+  }
+
+  // 从本地图片文件生成贴图：优先 createImageBitmap（大图解码快、按 EXIF 方向摆正），失败时退回 <img>
+  async function makeSpriteFromFile(file) {
+    if (typeof createImageBitmap === 'function') {
+      let bmp = null;
+      try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+      catch (e) {
+        try { bmp = await createImageBitmap(file); } catch (e2) { bmp = null; }
+      }
+      if (bmp) {
+        try { return { sprite: makePhotoSprite(bmp), src: null }; }
+        finally { try { bmp.close(); } catch (e) {} }
+      }
+    }
+    const src = await shrinkImage(file, 640, 0.85);
+    const im = await loadImage(src);
+    return { sprite: makePhotoSprite(im), src };
+  }
+
+  // 超过 12 张时自动排布挂载位置：按圆锥侧面积均匀分布 + 黄金角螺旋，相邻照片互不重叠
+  function buildAutoSlots(n) {
+    const GOLD = Math.PI * (3 - Math.sqrt(5));
+    const tMin = 0.055, tMax = 0.88;
+    const F = t => 1 - (1 - t) * (1 - t);
+    const f0 = F(tMin), f1 = F(tMax);
+    const slots = [];
+    for (let i = 0; i < n; i++) {
+      const v = f0 + (f1 - f0) * ((i + 0.5) / n);
+      const t = 1 - Math.sqrt(Math.max(0, 1 - v));
+      slots.push({ t, a: i * GOLD + 0.35, r: 11.2 + 10.4 * Math.pow(1 - t, 0.95) });
+    }
+    return slots;
+  }
+  function slotsForCount(n) {
+    return n <= PHOTO_SLOTS.length ? PHOTO_SLOTS.slice(0, n) : buildAutoSlots(n);
+  }
+
   function rebuildPhotoOrnaments() {
     photoOrnaments.length = 0;
-    const n = Math.min(photos.length, PHOTO_SLOTS.length);
+    activeSlots = slotsForCount(photos.length);
+    const n = Math.min(photos.length, activeSlots.length);
     for (let i = 0; i < n; i++) {
-      const s = PHOTO_SLOTS[i];
+      const s = activeSlots[i];
       const rr = radiusAt(s.t) * 1.07 + 5;
       photoOrnaments.push({
         x: Math.cos(s.a) * rr,
@@ -504,63 +730,120 @@
     }
   }
 
-  async function addPhotoItem(item) {
-    if (photos.length >= MAX_PHOTOS) return false;
-    try {
-      item.img = await loadImage(item.src);
-    } catch (e) { return false; }
-    photos.push(item);
-    return true;
+  function loadPhotoItem(t) {
+    if (t.kind === 'folder') {
+      return makeSpriteFromFile(t.f.file).then(b => ({
+        sprite: b.sprite, src: b.src || null, file: t.f.file, caption: t.f.name,
+        removable: false, key: 'fs:' + t.f.name, source: 'folder'
+      })).catch(() => null);
+    }
+    if (t.kind === 'db') {
+      const row = t.row;
+      return loadImage(row.src).then(im => ({
+        sprite: makePhotoSprite(im), src: row.src, caption: row.caption || '',
+        removable: true, key: 'db:' + row.id, source: 'db'
+      })).catch(() => null);
+    }
+    const it = t.it;
+    return loadImage(it.src).then(im => ({
+      sprite: makePhotoSprite(im), src: it.src, caption: it.caption || '',
+      removable: false, key: null, source: 'repo'
+    })).catch(() => null);
+  }
+
+  // 汇总所有照片来源并重建树的照片彩球：本地文件夹 → 浏览器本地数据库 → 仓库内置
+  // 分批并发加载，每加载完一批就挂上树并更新进度提示，照片多时也能很快看到效果
+  async function rebuildPhotos() {
+    const seq = ++photoBuildSeq;
+    photos.length = 0;
+    rebuildPhotoOrnaments();
+
+    // ① 本地文件夹（最新修改的排前面）
+    let folderFiles = [];
+    if (photoDir) folderFiles = await readFolderPhotoDefs();
+    if (seq !== photoBuildSeq) return false;
+
+    // ② 浏览器本地数据库里的照片（未连接文件夹时通过「照片」添加的旧照片）
+    let dbRows = [];
+    try { dbRows = await idbAllPhotos(); } catch (e) { /* 隐私模式等场景下不可用 */ }
+
+    // ③ 仓库内置照片（photos/manifest.json，可选）
+    const repo = await fetchRepoPhotos();
+    if (seq !== photoBuildSeq) return false;
+
+    const tasks = [];
+    for (const f of folderFiles) { if (tasks.length >= MAX_PHOTOS) break; tasks.push({ kind: 'folder', f }); }
+    for (const row of dbRows) { if (tasks.length >= MAX_PHOTOS) break; tasks.push({ kind: 'db', row }); }
+    for (const it of repo) { if (tasks.length >= MAX_PHOTOS) break; tasks.push({ kind: 'repo', it }); }
+
+    const total = tasks.length;
+    const CHUNK = 4;
+    for (let i = 0; i < total; i += CHUNK) {
+      if (seq !== photoBuildSeq) return false;
+      const batch = await Promise.all(tasks.slice(i, i + CHUNK).map(loadPhotoItem));
+      if (seq !== photoBuildSeq) return false;
+      for (const it of batch) if (it) photos.push(it);
+      rebuildPhotoOrnaments();
+      if (total > 24 && i + CHUNK < total) toast('🖼️ 正在加载照片 ' + Math.min(photos.length, total) + ' / ' + total + ' …', 5000);
+    }
+    return seq === photoBuildSeq;
   }
 
   async function initPhotos() {
-    // ① 仓库内置照片（photos/manifest.json，可选）
-    try {
-      const res = await fetch('photos/manifest.json', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        const list = Array.isArray(data) ? data : (data && data.photos) || [];
-        for (const it of list) {
-          if (photos.length >= MAX_PHOTOS) break;
-          const src = typeof it === 'string' ? it : it.src;
-          const cap = typeof it === 'string' ? '' : (it.caption || '');
-          if (!src) continue;
-          await addPhotoItem({ src, caption: cap, removable: false, key: null });
-        }
+    if (typeof window.showDirectoryPicker !== 'function') {
+      // iPad Safari 等不支持的浏览器：不显示「文件夹」按钮，照片仍只保存在本机
+      btnFolder.hidden = true;
+    } else {
+      btnFolder.hidden = false;
+      // 尝试恢复上次选择过的本地文件夹
+      let saved = null;
+      try { saved = await idbKVGet('photoDir'); } catch (e) {}
+      if (saved && typeof saved.entries === 'function') {
+        photoDir = saved;
+        const p = await ensureFolderPermission(saved, false);
+        folderWritable = p.writable;
+        if (p.granted) setOn(btnFolder, true);
+        else btnFolder.classList.add('pending');
       }
-    } catch (e) { /* 本地 file:// 打开时 fetch 不可用，忽略 */ }
-
-    // ② 本机上传的照片（IndexedDB 持久保存）
-    try {
-      const rows = await idbAllPhotos();
-      for (const row of rows) {
-        if (photos.length >= MAX_PHOTOS) break;
-        await addPhotoItem({ src: row.src, caption: row.caption || '', removable: true, key: 'db:' + row.id });
-      }
-    } catch (e) { /* 隐私模式等场景下不可用，本次仍可临时添加 */ }
-
-    rebuildPhotoOrnaments();
+    }
+    await rebuildPhotos();
+    if (photoDir && folderError) {
+      btnFolder.classList.add('pending');
+      setOn(btnFolder, false);
+      toast('上次的本地照片文件夹已无法访问，点「文件夹」重新选择', 3600);
+    } else if (photoDir && btnFolder.classList.contains('pending')) {
+      setTimeout(() => toast('本地照片文件夹待恢复：点底部「文件夹」并允许访问即可', 3600), 700);
+    } else if (photoDir && folderTotal > 0) {
+      setOn(btnFolder, true);
+      toastFolderCount();
+    }
   }
 
+  // 通过「照片」按钮选了照片：已连接本地文件夹时直接存进文件夹，否则存浏览器数据库
   async function handlePhotoFiles(fileList) {
     const files = Array.from(fileList || []).filter(f => !f.type || f.type.indexOf('image') === 0);
     if (!files.length) return;
-    let added = 0, failed = 0;
+    const dir = (photoDir && folderWritable) ? photoDir : null;
+    let added = 0, savedToFolder = 0, failed = 0, slots = photos.length;
     for (const f of files) {
-      if (photos.length >= MAX_PHOTOS) { toast('树上最多挂 ' + MAX_PHOTOS + ' 张照片，可轻点已挂的照片移除'); break; }
+      if (slots >= MAX_PHOTOS) { toast('树上最多挂 ' + MAX_PHOTOS + ' 张照片', 2800); break; }
       try {
         const dataUrl = await shrinkImage(f, 520, 0.84);
-        let key = null;
-        try { const id = await idbAddPhoto({ src: dataUrl, caption: '', ts: Date.now() }); key = 'db:' + id; } catch (e) {}
-        const ok = await addPhotoItem({ src: dataUrl, caption: '', removable: true, key });
-        if (ok) added++; else failed++;
+        if (dir) {
+          const name = await savePhotoToFolder(dir, dataUrl);
+          if (name) { added++; savedToFolder++; slots++; continue; }
+        }
+        try { await idbAddPhoto({ src: dataUrl, caption: '', ts: Date.now() }); } catch (e) {}
+        added++; slots++;
       } catch (e) { failed++; }
     }
     if (added) {
-      rebuildPhotoOrnaments();
+      await rebuildPhotos();
       setOn(btnPhoto, true);
       setTimeout(() => setOn(btnPhoto, false), 1500);
-      toast('📷 已挂上 ' + added + ' 张照片，轻点照片彩球可放大');
+      if (savedToFolder === added) toast('📷 已存入本地文件夹并挂上树 ' + added + ' 张，轻点照片彩球可放大', 3200);
+      else if (savedToFolder) toast('📷 已挂上 ' + added + ' 张（其中 ' + savedToFolder + ' 张存入本地文件夹）', 3200);
+      else toast('📷 已挂上 ' + added + ' 张照片，轻点照片彩球可放大', 3000);
       starPulse = Math.min(1.4, starPulse + 0.7);
     } else if (failed) {
       toast('照片读取失败，请换一张试试');
@@ -568,30 +851,48 @@
   }
 
   let modalItem = null;
+  let modalObjUrl = null;
+  function releaseModalImg() {
+    if (modalObjUrl) { try { URL.revokeObjectURL(modalObjUrl); } catch (e) {} modalObjUrl = null; }
+  }
   function openPhotoModal(item) {
     modalItem = item;
     const img = document.getElementById('pmImg');
     const cap = document.getElementById('pmCap');
     const del = document.getElementById('pmDel');
-    img.src = item.src;
-    cap.textContent = item.caption || (item.removable ? '我的圣诞照片' : '圣诞回忆');
+    const note = document.getElementById('pmNote');
+    releaseModalImg();
+    const isFolder = item.source === 'folder';
+    if (isFolder && item.file && !item.src) {
+      // 放大时直接看本地原图（不压缩画质）；原图不可用时由浏览器触发 onerror 再退回缩略图
+      try { modalObjUrl = URL.createObjectURL(item.file); img.src = modalObjUrl; }
+      catch (e) { img.src = item.src || ''; }
+    } else {
+      img.src = item.src || '';
+    }
+    if (isFolder) cap.textContent = '本地文件夹 · ' + (item.caption || '照片');
+    else cap.textContent = item.caption || (item.removable ? '我的圣诞照片' : '圣诞回忆');
     del.style.display = item.removable ? '' : 'none';
+    if (note) note.hidden = !isFolder;
     document.getElementById('photoModal').classList.add('open');
     document.getElementById('photoModal').setAttribute('aria-hidden', 'false');
   }
   function closePhotoModal() {
     modalItem = null;
+    releaseModalImg();
+    const img = document.getElementById('pmImg');
+    if (img) img.removeAttribute('src');
     document.getElementById('photoModal').classList.remove('open');
     document.getElementById('photoModal').setAttribute('aria-hidden', 'true');
   }
   async function removeCurrentPhoto() {
     const item = modalItem;
     if (!item) return;
+    // 本地文件夹里的照片不在页面上删除，避免误删用户电脑里的原文件
+    if (!item.removable || !item.key || item.key.indexOf('db:') !== 0) { closePhotoModal(); return; }
     const idx = photos.indexOf(item);
     if (idx >= 0) photos.splice(idx, 1);
-    if (item.removable && item.key && item.key.indexOf('db:') === 0) {
-      try { await idbDelPhoto(Number(item.key.slice(3))); } catch (e) {}
-    }
+    try { await idbDelPhoto(Number(item.key.slice(3))); } catch (e) {}
     rebuildPhotoOrnaments();
     closePhotoModal();
     toast('已移除这张照片', 1500);
@@ -969,14 +1270,13 @@
       ctx.globalAlpha = Math.min(1, O.base * (0.86 + 0.14 * tw));
       ctx.drawImage(O.spr, pA.sx - d * 0.5, pA.sy - d * 0.5, d, d);
     }
-    // 照片彩球（圆形相框，随树旋转，近大远小，远处略暗）
+    // 照片彩球（预渲染的圆形玻璃球贴图，随树旋转，近大远小，远处略暗）
     photoHits.length = 0;
     if (photoOrnaments.length) {
       const plist = [];
       for (let i = 0; i < photoOrnaments.length; i++) {
         const P = photoOrnaments[i];
-        const im = P.item.img;
-        if (!im || !im.complete || !im.naturalWidth) continue;
+        if (!P.item.sprite) continue;
         project(P.x, P.y, P.z, pA);
         if (pA.sx < -140 || pA.sx > W + 140 || pA.sy < -140 || pA.sy > H + 140) continue;
         plist.push({ sx: pA.sx, sy: pA.sy, r: P.r * U * pA.s, z: pA.z, item: P.item, k: i });
@@ -994,41 +1294,11 @@
         ctx.globalAlpha = 0.5 * depthK * (0.85 + 0.15 * Math.sin(t * 1.7 + o.k));
         ctx.drawImage(goldSprite, o.sx - hd * 0.5, o.sy - hd * 0.5, hd, hd);
 
-        // 圆形照片 + 玻璃球质感
+        // 圆形照片贴图（已含玻璃球暗角、反光与金色描边）
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = back ? 0.55 : 1;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(o.sx, o.sy, r, 0, TAU);
-        ctx.clip();
-        ctx.fillStyle = '#0c1c36';
-        ctx.fillRect(o.sx - r, o.sy - r, r * 2, r * 2);
-        const im = o.item.img;
-        const iw = im.naturalWidth, ih = im.naturalHeight;
-        const sc = Math.max((r * 2) / iw, (r * 2) / ih);
-        const dw = iw * sc, dh = ih * sc;
-        ctx.drawImage(im, o.sx - dw / 2, o.sy - dh / 2, dw, dh);
-        // 玻璃球暗角与反光
-        const vg2 = ctx.createRadialGradient(o.sx - r * 0.26, o.sy - r * 0.30, r * 0.08, o.sx, o.sy, r);
-        vg2.addColorStop(0, 'rgba(255,255,255,0.24)');
-        vg2.addColorStop(0.34, 'rgba(255,255,255,0)');
-        vg2.addColorStop(0.76, 'rgba(3,8,20,0)');
-        vg2.addColorStop(1, 'rgba(3,8,20,0.62)');
-        ctx.fillStyle = vg2;
-        ctx.fillRect(o.sx - r, o.sy - r, r * 2, r * 2);
-        ctx.fillStyle = 'rgba(255,255,255,0.5)';
-        ctx.beginPath();
-        ctx.ellipse(o.sx - r * 0.34, o.sy - r * 0.43, r * 0.24, r * 0.11, -0.6, 0, TAU);
-        ctx.fill();
-        ctx.restore();
-
-        // 金色描边
-        ctx.globalAlpha = back ? 0.55 : 1;
-        ctx.lineWidth = Math.max(1.4, r * 0.085);
-        ctx.strokeStyle = 'rgba(255,214,130,0.92)';
-        ctx.beginPath();
-        ctx.arc(o.sx, o.sy, r - ctx.lineWidth * 0.3, 0, TAU);
-        ctx.stroke();
+        const dd = r * PHOTO_SPR_DS;
+        ctx.drawImage(o.item.sprite, o.sx - dd * 0.5, o.sy - dd * 0.5, dd, dd);
 
         photoHits.push({ x: o.sx, y: o.sy, r: r * 1.12, item: o.item });
       }
@@ -1341,6 +1611,7 @@
   const btnWish = document.getElementById('btnWish');
   const btnFull = document.getElementById('btnFull');
   const btnPhoto = document.getElementById('btnPhoto');
+  const btnFolder = document.getElementById('btnFolder');
   const filePhoto = document.getElementById('filePhoto');
 
   function stopAllBtn(el) {
@@ -1412,7 +1683,7 @@
   btnPhoto.addEventListener('click', e => {
     e.stopPropagation();
     if (photos.length >= MAX_PHOTOS) {
-      toast('已挂满 ' + MAX_PHOTOS + ' 张照片，轻点照片彩球可移除', 2600);
+      toast('已挂满 ' + MAX_PHOTOS + ' 张照片，轻点照片彩球可放大查看', 2800);
       return;
     }
     filePhoto.value = '';
@@ -1421,6 +1692,101 @@
   filePhoto.addEventListener('change', () => {
     if (filePhoto.files && filePhoto.files.length) handlePhotoFiles(filePhoto.files);
   });
+
+  /* ---- 本地照片文件夹：选择 / 恢复 / 管理面板 ---- */
+  const folderSheetEl = document.getElementById('folderSheet');
+  function closeFolderSheet() {
+    folderSheetEl.classList.remove('open');
+    folderSheetEl.setAttribute('aria-hidden', 'true');
+  }
+  function toastFolderCount() {
+    if (folderError) { toast('本地照片文件夹已无法访问，请更换文件夹', 3000); return; }
+    if (!folderTotal) { toast('这个文件夹里没有找到图片（支持 jpg / png / webp 等）', 3200); return; }
+    if (folderTotal > MAX_PHOTOS) { toast('📁 文件夹共 ' + folderTotal + ' 张图片，已显示最新 ' + MAX_PHOTOS + ' 张，未上传', 3400); return; }
+    toast('📁 已读取 ' + folderTotal + ' 张本地照片，未上传', 2800);
+  }
+  function openFolderSheet() {
+    const desc = document.getElementById('fmDesc');
+    let info;
+    if (folderError) info = '无法读取：文件夹可能已被移动、删除，或访问权限被收回';
+    else if (!folderTotal) info = '文件夹里暂时没有图片（支持 jpg / png / webp / gif / bmp / avif）';
+    else if (folderTotal > MAX_PHOTOS) info = '共 ' + folderTotal + ' 张图片，按修改时间显示最新 ' + MAX_PHOTOS + ' 张';
+    else info = '共 ' + folderTotal + ' 张图片，已全部挂在树上';
+    desc.textContent = '当前文件夹：' + (photoDir && photoDir.name ? photoDir.name : '本地文件夹') + '\n' + info;
+    folderSheetEl.classList.add('open');
+    folderSheetEl.setAttribute('aria-hidden', 'false');
+  }
+  async function choosePhotoFolder() {
+    let dir = null;
+    try {
+      const opts = { id: 'xmas-tree-photo-dir', mode: 'readwrite' };
+      try { opts.startIn = photoDir || 'pictures'; } catch (e) {}
+      dir = await window.showDirectoryPicker(opts);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      // 旧版本可能不认识 mode / startIn 等选项，退回无参调用
+      try { dir = await window.showDirectoryPicker(); }
+      catch (e2) {
+        if (e2 && e2.name === 'AbortError') return;
+        toast('无法打开本地文件夹：' + ((e2 && e2.message) || '请用电脑版 Chrome / Edge 打开'), 3400);
+        return;
+      }
+    }
+    if (!dir) return;
+    const p = await ensureFolderPermission(dir, true);
+    if (!p.granted) { toast('没有获得文件夹访问权限，照片保持不变', 2800); return; }
+    photoDir = dir;
+    folderWritable = p.writable;
+    try { await idbKVSet('photoDir', dir); } catch (e) {}
+    btnFolder.classList.remove('pending');
+    setOn(btnFolder, true);
+    await rebuildPhotos();
+    toastFolderCount();
+  }
+  async function resumePhotoFolder() {
+    if (!photoDir) return false;
+    const p = await ensureFolderPermission(photoDir, true);
+    if (!p.granted) return false;
+    folderWritable = p.writable;
+    btnFolder.classList.remove('pending');
+    setOn(btnFolder, true);
+    await rebuildPhotos();
+    toastFolderCount();
+    return !folderError;
+  }
+
+  btnFolder.addEventListener('pointerdown', stopEvt);
+  btnFolder.addEventListener('click', async e => {
+    e.stopPropagation();
+    if (typeof window.showDirectoryPicker !== 'function') {
+      toast('当前浏览器不能直接读取本地文件夹；用「照片」按钮添加的照片同样只存在本机，不会上传', 3600);
+      return;
+    }
+    if (photoDir) {
+      if (btnFolder.classList.contains('pending')) {
+        // 恢复上次文件夹的访问权限（浏览器会弹出确认框）
+        if (await resumePhotoFolder()) return;
+      }
+      openFolderSheet();
+      return;
+    }
+    await choosePhotoFolder();
+  });
+  document.getElementById('fmRefresh').addEventListener('click', async e => {
+    e.stopPropagation();
+    closeFolderSheet();
+    if (!photoDir) return;
+    if (btnFolder.classList.contains('pending')) { if (await resumePhotoFolder()) return; }
+    const ok = await rebuildPhotos();
+    if (ok) { toastFolderCount(); }
+  });
+  document.getElementById('fmChange').addEventListener('click', e => {
+    e.stopPropagation();
+    closeFolderSheet();
+    choosePhotoFolder();
+  });
+  document.getElementById('fmClose').addEventListener('click', e => { e.stopPropagation(); closeFolderSheet(); });
+  folderSheetEl.addEventListener('click', e => { if (e.target === folderSheetEl) closeFolderSheet(); });
 
   const modalEl = document.getElementById('photoModal');
   document.getElementById('pmClose').addEventListener('click', e => { e.stopPropagation(); closePhotoModal(); });
